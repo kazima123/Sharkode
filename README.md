@@ -1,5 +1,9 @@
 <a id="top"></a>
 
+> [!IMPORTANT]
+> **个人自建分支与成品包说明**
+> 本仓库基于上游 [challmy/Sharkode](https://github.com/challmy/Sharkode) 二次配置用于个人非商业自用。Releases 中提供的安装包均**预置个人私有网关地址且未开放公开注册**，直接下载安装后无法注册或登录使用。如需自行部署，请参考 [AGENT.md](./AGENT.md) 替换源码中的网关与 STUN 域名后自行编译，或前往[上游仓库](https://github.com/challmy/Sharkode)获取原版源码。
+
 ![Sharkode Community · 让你千里外的声音拥有一双手](docs/images/cover.png)
 
 <p align="center">

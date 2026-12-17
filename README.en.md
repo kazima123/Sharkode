@@ -1,5 +1,9 @@
 # Sharkode Community
 
+> [!IMPORTANT]
+> **Personal Self-Hosted Fork Notice**
+> This repository is a personal, non-commercial self-hosted configuration based on [challmy/Sharkode](https://github.com/challmy/Sharkode). Prebuilt packages in Releases point to a **private self-hosted gateway with public registration disabled**, so they cannot be used out of the box. To deploy your own instance, replace the gateway and STUN domain in the source code (see [AGENT.md](./AGENT.md)) and build it yourself, or start from the [upstream repository](https://github.com/challmy/Sharkode).
+
 [Official website](https://sharkode.cn/) · [中文](README.md) · [Report an issue](https://github.com/challmy/Sharkode/issues/new/choose)
 
 Your coding agent pauses for confirmation while you're away from your computer. Open the notification on your phone, read the conversation in its original window, then dictate a reply or edit it with the virtual keyboard. Your code and the AI session stay on your Mac or Windows PC.
