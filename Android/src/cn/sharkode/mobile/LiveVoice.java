@@ -16,7 +16,7 @@ final class LiveVoice {
     volatile float level;
     LiveVoice(Listener listener){this.listener=listener;}
     void start(String token){
-        Request r=new Request.Builder().url("wss://gateway.example.invalid/v1/speech/live").header("Authorization","Bearer "+token).build();
+        Request r=new Request.Builder().url("wss://sharkode.soudong.win/v1/speech/live").header("Authorization","Bearer "+token).build();
         socket=HTTP.newWebSocket(r,new WebSocketListener(){
             public void onOpen(WebSocket ws,Response response){new Thread(()->record(ws),"sharkode-mic").start();}
             public void onMessage(WebSocket ws,String message){try{

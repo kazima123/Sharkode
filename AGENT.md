@@ -8,12 +8,13 @@
 
 ## 1. 项目概况与自用目标
 
-本项目基于 **Sharkode Community（内部代号 PulseLink）** 二次配置，目标是构建并维护个人自用的三端闭环：
+本项目基于 **Sharkode Community（内部代号 PulseLink）** 二次配置，目标是构建并维护个人自用的四端闭环：
 
 | 组件 | 运行环境 | 源码目录 | 核心作用 |
 | --- | --- | --- | --- |
 | **PC 被控端（Windows）** | Windows 11 x64 | `Windows/`、`Peer/` | 采集窗口/屏幕（FFmpeg `gfxcapture` + `h264_mf`）、WebView2 控制面板、WebRTC 直连与中转 |
 | **iOS 移动端** | iPhone（iOS 17+，免费 Apple ID 侧载） | `Phone/`、`Shared/`、`Widgets/`、`LiveActivity/`、`Peer/`、`project.yml` | 远程看屏、触控、虚拟键盘、传文件、系统听写 |
+| **Android 移动端** | Android 9+（`arm64-v8a`，自签名 APK） | `Android/`、`Peer/` | 远程看屏、触控、虚拟键盘、传文件、任务提醒、WebRTC 直连与中转 |
 | **自建 Cloud 网关 + STUN** | Linux VPS（Ubuntu 24.04） | `Cloud/`、`Peer/cmd/stun/` | 账号认证、扫码配对、信令交换、网络受限时画面中转、UDP 443 NAT 穿透发现 |
 
 ---
@@ -28,6 +29,11 @@
   - FFmpeg（Windows x64，需包含 `gfxcapture`、`h264_mf`、`mpdecimate`、`gdigrab`）
   - Microsoft Edge WebView2 Runtime（系统预装，`go-webview2` 内嵌 loader，无需单独放置 `WebView2Loader.dll`）
   - 无 CGO 依赖：Windows / Cloud / Peer 均为纯 Go，不需要安装 MSVC 或 MinGW。
+  - Android 原生直编工具链（全部位于数据盘，不占用 C 盘、不覆盖全局 `JAVA_HOME`）：
+    - Eclipse Temurin OpenJDK 21（`D:\Tools\jdk-21`）
+    - Android SDK（`D:\Tools\android-sdk`）：`cmdline-tools`、`platforms;android-35`、`build-tools;35.0.0`、`ndk;27.2.12479018`（r27c）
+    - `gomobile` / `gobind`（严格锁定 `Peer/go.mod` 中 `golang.org/x/mobile` 版本，安装于 `D:\Tools\gopath\bin`）
+    - 长期自用签名密钥存放于仓库外 `D:\Tools\android-keys\`（严禁提交或外泄）
   - GitHub CLI（`gh`）：用于推送代码与上传 Releases 安装包。
 
 ### 2.2 公网服务端（Cloud 网关 + STUN）
@@ -56,13 +62,17 @@
    - `Shared/Protocol.swift`（`SharkodeService.activeHost`）
    - `Shared/InterfaceLanguage.swift`、`Phone/ReviewLinks.swift`、`Phone/PairView.swift`
    - `Peer/peer.go`（`builtInPrimary` 包含 `stun:sharkode.soudong.win:443`）
+   - `Android/src/cn/sharkode/mobile/`：`HostClient.java`、`DirectPreview.java`（STUN）、`LiveVoice.java`、`ReleaseReminder.java`、`Feedback.java`、`AccountEntry.java`、`Main.java`、`DeviceShelf.java`、`FriendPage.java`
 2. **自建免 SMTP 邮箱密码登录**
    - `Cloud/email_access.go`：`readEmailAccess` 在未写入 `settings/email-login` 且 `SHARKODE_EMAIL_LOGIN=1` 时默认放行邮箱密码登录。
 3. **iOS 免费 Apple ID 侧载 & Xcode 26.6 SDK 适配**
    - `Phone/Store.entitlements`：清空 `aps-environment` 与 `com.apple.developer.applesignin`（免费个人 Apple ID 无法签这两项能力）。
    - `project.yml`：Bundle ID 统一为 `win.soudong.sharkode`、`win.soudong.sharkode.widgets`、`win.soudong.sharkode.host`。
    - `Phone/PhoneApp.swift`：对 2 处依赖 `iOS 27.1 SDK (Xcode 27+)` 的折叠屏实验性 API（`GeometryProxy.reservedRegions` 与 `View.onHingeChange`）加了 `#if false` 兼容回退，使 Xcode 26.6（iOS 26.5 SDK）可干净编译；未来升级 Xcode 27 后可移除。
-4. **敏感文件保护**
+4. **Android 自建包名、版本与 Windows 原生构建**
+   - `Android/AndroidManifest.xml`：包名改为 `win.soudong.sharkode`（自动门控关闭官方支付与官方自更新）、应用名 `Sharkode`、版本号与多端 Release 对齐（`versionName="1.0.9"`、`versionCode="138"`）。
+   - `Android/build-windows.ps1`：Windows 原生 PowerShell 7 直编脚本（1:1 复刻 `Android/build-preview.sh` 流程，`aapt2` + `gomobile` + `javac -encoding UTF-8` + `d8` + `zipalign` + `apksigner`，通过环境变量传递签名口令并脱敏日志）。
+5. **敏感文件保护**
    - `.gitignore`：已忽略本地密码文件（`*密码*.txt`、`自建账号信息.txt`、`*.secret`）、大安装包（`*.xip`、`*.dmg`、`*.ipa`、`*.exe`）及 `build/` 目录。
 
 ---
@@ -114,7 +124,16 @@ go build -ldflags "-H=windowsgui -X main.releaseVersion=1.0.9 -X main.releaseBui
    - `Sharkode.ipa`（完整版，含 `PlugIns/PulseLinkWidgets.appex`）
    - `Sharkode-NoWidgets.ipa`（免费 Apple ID 友好版，移除扩展仅占 1 个 App ID，主远控功能完整）
 
-### 4.4 同步更新到 GitHub 仓库与 Releases（每次发版必做）
+### 4.4 构建 Android 签名 `.apk`（本机 Windows 原生）
+在 Windows PowerShell 7 中执行（脚本自动注入进程级 `JAVA_HOME`、`ANDROID_HOME`、`ANDROID_NDK_HOME`，按输入哈希缓存 `peer.aar`，并从仓库外本地路径加载签名密钥）：
+
+```powershell
+& 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -File D:\sharkode\Android\build-windows.ps1
+```
+
+产物输出至 `D:\sharkode\build\Sharkode-Android\Sharkode-Android-arm64-v<VERSION>-<BUILD>.apk`，并自动通过 `apksigner verify` 校验。
+
+### 4.5 同步更新到 GitHub 仓库与 Releases（每次发版必做）
 - **分支与远端约定**：
   - `origin`：`https://github.com/kazima123/Sharkode`（个人维护发布仓库）
   - `upstream`：`https://github.com/challmy/Sharkode.git`（上游官方仓库，用于按需拉取新版本）
@@ -123,7 +142,7 @@ go build -ldflags "-H=windowsgui -X main.releaseVersion=1.0.9 -X main.releaseBui
   2. 对 `git diff` 执行关键字排查，确保无个人邮箱、密码、服务器 IP、私钥或无关服务信息。
 - **发布流程**：
   1. 提交源码变更与更新后的 [`项目进展.md`](./项目进展.md) 并推送：`git push origin main`。
-  2. 将 PC 成品压缩为 `Sharkode-Windows-x64-v<VERSION>-<BUILD>.zip`，连同 `Sharkode-iOS-v<VERSION>-<BUILD>.ipa`、`Sharkode-iOS-NoWidgets-v<VERSION>-<BUILD>.ipa` 及 `SHA256SUMS.txt` 一起通过 `gh release create v<VERSION>-<BUILD>` 发布到 **GitHub Releases**（切勿将大体积二进制直接提交到 Git 历史）。
+  2. 将 PC 成品压缩为 `Sharkode-Windows-x64-v<VERSION>-<BUILD>.zip`，连同 `Sharkode-iOS-v<VERSION>-<BUILD>.ipa`、`Sharkode-iOS-NoWidgets-v<VERSION>-<BUILD>.ipa`、`Sharkode-Android-arm64-v<VERSION>-<BUILD>.apk` 及 `SHA256SUMS.txt` 一起发布到 **GitHub Releases**（切勿将大体积二进制直接提交到 Git 历史）。
 
 ---
 

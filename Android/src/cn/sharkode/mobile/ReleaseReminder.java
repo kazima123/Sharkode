@@ -82,7 +82,7 @@ final class ReleaseReminder {
     private JSONObject fetch(){
         HttpURLConnection c=null;
         try{
-            c=(HttpURLConnection)new URL("https://gateway.example.invalid/v1/updates/android").openConnection();
+            c=(HttpURLConnection)new URL("https://sharkode.soudong.win/v1/updates/android").openConnection();
             c.setUseCaches(false);c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(5000);c.setReadTimeout(5000);
             int status=c.getResponseCode();
@@ -96,7 +96,7 @@ final class ReleaseReminder {
                     out.write(buf,0,n);
                 }
                 JSONObject msg=new JSONObject(out.toString("UTF-8"));
-                if(msg.getInt("build")<1||msg.getInt("build")>99999999||msg.optInt("minimumBuild")>msg.getInt("build")||!msg.getString("downloadURL").matches("https://(download\\.)?gateway\\.example\\.invalid/downloads/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\.apk"))return null;
+                if(msg.getInt("build")<1||msg.getInt("build")>99999999||msg.optInt("minimumBuild")>msg.getInt("build")||!msg.getString("downloadURL").matches("https://(download\\.)?sharkode\\.soudong\\.win/downloads/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\.apk"))return null;
                 return msg;
             }
         }catch(Exception ignored){return null;}

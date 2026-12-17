@@ -355,7 +355,7 @@ public class Main extends Activity {
         TextView filing=text("Community",11);filing.setTextColor(0xff777772);filing.setPadding(0,dp(18),0,dp(12));sheet.body.addView(filing);
         sheet.show();
     }
-    private void visit(String page){startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://gateway.example.invalid/"+page+"/")));}
+    private void visit(String page){startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://sharkode.soudong.win/"+page+"/")));}
     void haptic(View v,int kind){if(getPreferences(0).getBoolean("stationHaptics",true))v.performHapticFeedback(kind);}
     private void chooseConnection(TextView row){
         StationSheet picker=new StationSheet(this,"连接方式");

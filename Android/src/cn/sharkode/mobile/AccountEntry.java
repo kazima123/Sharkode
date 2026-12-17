@@ -42,7 +42,7 @@ final class AccountEntry {
         link.setPadding(app.dp(9),app.dp(8),app.dp(9),app.dp(8));
         link.setTextColor(0xff656560);
         row.addView(link);
-        link.setOnClickListener(v->app.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://gateway.example.invalid/"+path+"/"))));
+        link.setOnClickListener(v->app.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://sharkode.soudong.win/"+path+"/"))));
     }
 
     static void open(Main app){new EmailCredentials(app).show();}

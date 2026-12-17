@@ -43,7 +43,7 @@ final class HostClient {
     JSONObject post(String path,JSONObject body)throws Exception{return post(path,body,false);}
     private JSONObject post(String path,JSONObject body,boolean file)throws Exception{return post(path,body,file,null,null,null);}
     private JSONObject post(String path,JSONObject body,boolean file,String route,PreviewRequest preview,String pictureKind)throws Exception{
-        HttpURLConnection c=(HttpURLConnection)new URL("https://gateway.example.invalid/v1/"+path).openConnection();
+        HttpURLConnection c=(HttpURLConnection)new URL("https://sharkode.soudong.win/v1/"+path).openConnection();
         try{
             if(preview!=null)preview.attach(c);
             // Only the authenticated lease uses the direct metering lane.
