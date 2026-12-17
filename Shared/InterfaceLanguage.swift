@@ -93,7 +93,7 @@ struct ReleaseReminder: ViewModifier {
     private let destination = "https://apps.apple.com/app/id0000000000"
     #else
     private let platform = "macos"
-    private let destination = "https://gateway.example.invalid/"
+    private let destination = "https://sharkode.soudong.win/"
     #endif
     func body(content:Content)->some View {
         Group {

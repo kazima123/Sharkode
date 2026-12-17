@@ -46,11 +46,11 @@ func (e accountStatusError) Error() string {
 
 var accountHTTP = &http.Client{Timeout: 18 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-const productionServer = "https://gateway.example.invalid"
+const productionServer = "https://sharkode.soudong.win"
 
 func (p profile) endpoint() string {
 	switch p.Server {
-	case productionServer, productionServer + ":443", "https://legacy.example.invalid", "https://legacy.example.invalid:443", "https://192.0.2.45", "https://preview.example.invalid", "https://192.0.2.45:443", "https://preview.example.invalid:443":
+	case productionServer, productionServer + ":443", "https://gateway.example.invalid", "https://gateway.example.invalid:443", "https://legacy.example.invalid", "https://legacy.example.invalid:443", "https://192.0.2.45", "https://preview.example.invalid", "https://192.0.2.45:443", "https://preview.example.invalid:443":
 		return productionServer
 	default:
 		return p.Server

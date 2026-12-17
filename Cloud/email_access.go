@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -17,6 +18,9 @@ var errEmailClosed = errors.New("email_login_disabled")
 
 func readEmailAccess(tx *bolt.Tx) (emailAccess, error) {
 	var p emailAccess
+	if bucket(tx, "settings").Get([]byte("email-login")) == nil && os.Getenv("SHARKODE_EMAIL_LOGIN") == "1" {
+		return emailAccess{Enabled: true}, nil
+	}
 	err := load(tx, "settings", "email-login", &p)
 	return p, err
 }

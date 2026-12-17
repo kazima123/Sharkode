@@ -526,6 +526,7 @@ struct RemoteDesktopView: View {
         let margin = min(100, geo.size.width * 0.22)
         // The Duo status indicators sit above the bottom edge of the safe area.
         let band = CGRect(x:margin,y:max(0,topInset-56),width:max(1,geo.size.width-2*margin),height:44)
+        #if false // Requires iOS 27.1 SDK (Xcode 27+) for GeometryProxy.reservedRegions
         var start = band.minX
         var largest = CGRect.zero
         for region in geo.reservedRegions(kind:.occlusion).map(\.frame).sorted(by:{ $0.minX < $1.minX }) where region.intersects(band) {
@@ -536,6 +537,9 @@ struct RemoteDesktopView: View {
         let remaining = max(0,band.maxX-start)
         if remaining > largest.width { return CGRect(x:start,y:band.minY,width:remaining,height:44) }
         return largest
+        #else
+        return band
+        #endif
     }
 
     @ToolbarContentBuilder
@@ -2500,6 +2504,7 @@ private struct RemoteHingeObserver: ViewModifier {
     @Binding var full: Bool
 
     func body(content: Content) -> some View {
+        #if false // Requires iOS 27.1 SDK (Xcode 27+) for View.onHingeChange
         if #available(iOS 27.1, *) {
             content.onHingeChange { _, next in
                 closed = next.hinge?.status == .closed
@@ -2507,6 +2512,9 @@ private struct RemoteHingeObserver: ViewModifier {
                 full = next.hinge?.status == .fullyOpen
             }
         } else { content }
+        #else
+        content
+        #endif
     }
 }
 

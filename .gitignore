@@ -29,3 +29,8 @@ node_modules/
 state/
 Cloud/cloud
 Cloud/console-auth.json
+mac密码.txt
+*密码*.txt
+自建账号信息.txt
+*.secret
+*.xip

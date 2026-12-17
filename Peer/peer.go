@@ -67,7 +67,7 @@ func NewAnswerLink(stun, offer string) (*Link, error) {
 }
 
 func builtInPrimary(stun string) bool {
-	return stun == "stun:192.0.2.45:443" || stun == "stun:gateway.example.invalid:443"
+	return stun == "stun:sharkode.soudong.win:443" || stun == "stun:192.0.2.45:443" || stun == "stun:gateway.example.invalid:443"
 }
 
 func discoveryServers(stun string, thorough bool) []w.ICEServer {
