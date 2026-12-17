@@ -40,12 +40,16 @@ type winDesktop struct {
 	captureSlot    chan struct{}
 }
 
-func platformDesktop() desktop {
+func setDesktopDPIAwareness() {
 	if dpi := user.NewProc("SetProcessDpiAwarenessContext"); dpi.Find() == nil {
 		dpi.Call(^uintptr(3))
 	} else {
 		user.NewProc("SetProcessDPIAware").Call()
 	}
+}
+
+func platformDesktop() desktop {
+	setDesktopDPIAwareness()
 	return &winDesktop{captureSlot: make(chan struct{}, 1)}
 }
 
@@ -298,86 +302,14 @@ func capturePixels(ctx screenContext) ([]byte, screenContext, string, error) {
 	if w < 1 || h < 1 {
 		return nil, ctx, "", fail
 	}
-	dc, _, _ := user.NewProc("GetDC").Call(0)
-	if dc == 0 {
-		return nil, ctx, "", fail
-	}
-	defer user.NewProc("ReleaseDC").Call(0, dc)
-	source := dc
-	if ctx.pinned != "" {
-		if int64(ctx.width)*int64(ctx.height) > 32_000_000 {
-			return nil, ctx, "", errors.New("窗口尺寸过大。")
-		}
-		buffer, _, _ := gdi.NewProc("CreateCompatibleDC").Call(dc)
-		if buffer == 0 {
-			return nil, ctx, "", fail
-		}
-		defer gdi.NewProc("DeleteDC").Call(buffer)
-		full, _, _ := gdi.NewProc("CreateCompatibleBitmap").Call(dc, uintptr(ctx.width), uintptr(ctx.height))
-		if full == 0 {
-			return nil, ctx, "", fail
-		}
-		defer gdi.NewProc("DeleteObject").Call(full)
-		prev, _, _ := gdi.NewProc("SelectObject").Call(buffer, full)
-		if prev == 0 || prev == ^uintptr(0) {
-			return nil, ctx, "", fail
-		}
-		defer gdi.NewProc("SelectObject").Call(buffer, prev)
-		ok, _, _ := user.NewProc("PrintWindow").Call(ctx.window, buffer, 2)
-		if ok == 0 {
-			return nil, ctx, "", errors.New("此窗口无法单独捕获，请选择整屏视图。")
-		}
-		source = buffer
-	}
-	mem, _, _ := gdi.NewProc("CreateCompatibleDC").Call(dc)
-	if mem == 0 {
-		return nil, ctx, "", fail
-	}
-	defer gdi.NewProc("DeleteDC").Call(mem)
-	// Draw directly into a top-down 32-bit DIB. The JPEG encoder owns a copy
-	// before the bitmap is released. No second driver readback is required.
-	header := bitmapHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
-	var pixels unsafe.Pointer
-	bmp, _, _ := gdi.NewProc("CreateDIBSection").Call(dc, uintptr(unsafe.Pointer(&header)), 0, uintptr(unsafe.Pointer(&pixels)), 0, 0)
-	if bmp == 0 {
-		return nil, ctx, "", fail
-	}
-	defer gdi.NewProc("DeleteObject").Call(bmp)
-	if pixels == nil {
-		return nil, ctx, "", fail
-	}
-	old, _, _ := gdi.NewProc("SelectObject").Call(mem, bmp)
-	if old == 0 || old == ^uintptr(0) {
-		return nil, ctx, "", fail
-	}
-	defer gdi.NewProc("SelectObject").Call(mem, old)
-	gdi.NewProc("SetStretchBltMode").Call(mem, 4)
-	var sx, sy uintptr
-	rop := uintptr(0x00cc0020) // SRCCOPY; the isolated window source is a memory DC
-	if ctx.pinned == "" {
-		sx, sy = uintptr(ctx.left), uintptr(ctx.top)
-		rop |= 0x40000000
-	}
-	ok, _, _ := gdi.NewProc("StretchBlt").Call(mem, 0, 0, uintptr(w), uintptr(h), source, sx, sy, uintptr(ctx.width), uintptr(ctx.height), rop)
-	if ok == 0 {
-		return nil, ctx, "", fail
-	}
-	drawCapturedCursor(mem, ctx, w, h)
-	if flushed, _, _ := gdi.NewProc("GdiFlush").Call(); flushed == 0 {
-		return nil, ctx, "", fail
-	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	copy(img.Pix, unsafe.Slice((*byte)(pixels), len(img.Pix)))
-	for i := 0; i < len(img.Pix); i += 4 {
-		img.Pix[i], img.Pix[i+2] = img.Pix[i+2], img.Pix[i]
-		img.Pix[i+3] = 255
-	}
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 65}); err != nil {
+	var jpegBytes []byte
+	err := captureBGRA(ctx, w, h, func(bgra []byte) error {
+		var err error
+		jpegBytes, err = encodeDesktopJPEG(bgra, w, h)
+		return err
+	})
+	if err != nil {
 		return nil, ctx, "", err
-	}
-	if out.Len() > 1400000 {
-		return nil, ctx, "", errors.New("画面过大，请降低分辨率。")
 	}
 	if ctx.displayID != "" {
 		fresh, err := displayGeometry(ctx.displayID)
@@ -393,7 +325,98 @@ func capturePixels(ctx screenContext) ([]byte, screenContext, string, error) {
 	if err := captureDesktopAccess(); err != nil {
 		return nil, ctx, "", err
 	}
-	return out.Bytes(), ctx, titleOf(ctx.window), nil
+	return jpegBytes, ctx, titleOf(ctx.window), nil
+}
+
+// captureBGRA runs on the caller's desktop thread. consume must copy any pixels it keeps.
+func captureBGRA(ctx screenContext, w, h int, consume func([]byte) error) error {
+	fail := errors.New("正在刷新画面。")
+	dc, _, _ := user.NewProc("GetDC").Call(0)
+	if dc == 0 {
+		return fail
+	}
+	defer user.NewProc("ReleaseDC").Call(0, dc)
+	source := dc
+	if ctx.pinned != "" {
+		if int64(ctx.width)*int64(ctx.height) > 32_000_000 {
+			return errors.New("窗口尺寸过大。")
+		}
+		buffer, _, _ := gdi.NewProc("CreateCompatibleDC").Call(dc)
+		if buffer == 0 {
+			return fail
+		}
+		defer gdi.NewProc("DeleteDC").Call(buffer)
+		full, _, _ := gdi.NewProc("CreateCompatibleBitmap").Call(dc, uintptr(ctx.width), uintptr(ctx.height))
+		if full == 0 {
+			return fail
+		}
+		defer gdi.NewProc("DeleteObject").Call(full)
+		prev, _, _ := gdi.NewProc("SelectObject").Call(buffer, full)
+		if prev == 0 || prev == ^uintptr(0) {
+			return fail
+		}
+		defer gdi.NewProc("SelectObject").Call(buffer, prev)
+		ok, _, _ := user.NewProc("PrintWindow").Call(ctx.window, buffer, 2)
+		if ok == 0 {
+			return errors.New("此窗口无法单独捕获，请选择整屏视图。")
+		}
+		source = buffer
+	}
+	mem, _, _ := gdi.NewProc("CreateCompatibleDC").Call(dc)
+	if mem == 0 {
+		return fail
+	}
+	defer gdi.NewProc("DeleteDC").Call(mem)
+	// Draw directly into a top-down 32-bit DIB. The JPEG encoder owns a copy
+	// before the bitmap is released. No second driver readback is required.
+	header := bitmapHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
+	var pixels unsafe.Pointer
+	bmp, _, _ := gdi.NewProc("CreateDIBSection").Call(dc, uintptr(unsafe.Pointer(&header)), 0, uintptr(unsafe.Pointer(&pixels)), 0, 0)
+	if bmp == 0 {
+		return fail
+	}
+	defer gdi.NewProc("DeleteObject").Call(bmp)
+	if pixels == nil {
+		return fail
+	}
+	old, _, _ := gdi.NewProc("SelectObject").Call(mem, bmp)
+	if old == 0 || old == ^uintptr(0) {
+		return fail
+	}
+	defer gdi.NewProc("SelectObject").Call(mem, old)
+	gdi.NewProc("SetStretchBltMode").Call(mem, 4)
+	var sx, sy uintptr
+	rop := uintptr(0x00cc0020) // SRCCOPY; the isolated window source is a memory DC
+	if ctx.pinned == "" {
+		sx, sy = uintptr(ctx.left), uintptr(ctx.top)
+		rop |= 0x40000000
+	}
+	ok, _, _ := gdi.NewProc("StretchBlt").Call(mem, 0, 0, uintptr(w), uintptr(h), source, sx, sy, uintptr(ctx.width), uintptr(ctx.height), rop)
+	if ok == 0 {
+		return fail
+	}
+	drawCapturedCursor(mem, ctx, w, h)
+	if flushed, _, _ := gdi.NewProc("GdiFlush").Call(); flushed == 0 {
+		return fail
+	}
+	return consume(unsafe.Slice((*byte)(pixels), w*h*4))
+}
+
+func encodeDesktopJPEG(bgra []byte, w, h int) ([]byte, error) {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	copy(img.Pix, bgra)
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+2] = img.Pix[i+2], img.Pix[i]
+		img.Pix[i+3] = 255
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 65}); err != nil {
+		return nil, err
+	}
+	if out.Len() > 1400000 {
+		return nil, errors.New("画面过大，请降低分辨率。")
+	}
+	return out.Bytes(), nil
 }
 
 // Draw only the visible system cursor. Window mode must not show a cursor
@@ -497,6 +520,44 @@ func send(records []inputRecord) error {
 	return nil
 }
 
+func manualKeyRecords(value string) ([]inputRecord, error) {
+	if value == "inputSource" {
+		return []inputRecord{keyRecord(91, false, false), keyRecord(32, false, false), keyRecord(32, false, true), keyRecord(91, false, true)}, nil
+	}
+	parts := strings.Split(value, "|")
+	code := map[string]uint16{"a": 65, "b": 66, "c": 67, "d": 68, "e": 69, "f": 70, "g": 71, "h": 72, "i": 73, "j": 74, "k": 75, "l": 76, "m": 77, "n": 78, "o": 79, "p": 80, "q": 81, "r": 82, "s": 83, "t": 84, "u": 85, "v": 86, "w": 87, "x": 88, "y": 89, "z": 90, "1": 49, "2": 50, "3": 51, "4": 52, "5": 53, "6": 54, "7": 55, "8": 56, "9": 57, "0": 48, "-": 189, "=": 187, "[": 219, "]": 221, "\\": 220, ";": 186, "'": 222, ",": 188, ".": 190, "/": 191, "`": 192, "F1": 112, "F2": 113, "F3": 114, "F4": 115, "F5": 116, "F6": 117, "F7": 118, "F8": 119, "F9": 120, "F10": 121, "F11": 122, "F12": 123, "←": 37, "→": 39, "↑": 38, "↓": 40, "⌫": 8, "↩": 13, "Home": 36, "End": 35, "Del": 46, "Esc": 27, "Tab": 9, "space": 32}[parts[len(parts)-1]]
+	if code == 0 {
+		return nil, errors.New("无效按键。")
+	}
+	var mods []uint16
+	var records []inputRecord
+	for _, part := range parts[:len(parts)-1] {
+		v := map[string]uint16{"Win": 91, "⌘": 17, "⌃": 17, "⌥": 18, "⇧": 16}[part]
+		if v == 0 {
+			return nil, errors.New("无效按键。")
+		}
+		mods = append(mods, v)
+		records = append(records, keyRecord(v, false, false))
+	}
+	records = append(records, keyRecord(code, false, false), keyRecord(code, false, true))
+	for i := len(mods) - 1; i >= 0; i-- {
+		records = append(records, keyRecord(mods[i], false, true))
+	}
+	return records, nil
+}
+
+func unicodeInputRecords(text string, enter bool) []inputRecord {
+	units := utf16.Encode([]rune(text))
+	records := make([]inputRecord, 0, len(units)*2+2)
+	for _, u := range units {
+		records = append(records, keyRecord(u, true, false), keyRecord(u, true, true))
+	}
+	if enter {
+		records = append(records, keyRecord(13, false, false), keyRecord(13, false, true))
+	}
+	return records
+}
+
 //go:embed focus.ps1
 var focusScript string
 
@@ -576,6 +637,22 @@ func (d *winDesktop) renewDragLocked() {
 }
 
 func (d *winDesktop) control(gesture map[string]json.RawMessage, ctx screenContext) error {
+	if ctx.secure || (ctx.displayID != "" && captureDesktopAccess() != nil) {
+		d.dragMu.Lock()
+		d.releaseDragLocked()
+		d.dragMu.Unlock()
+		err := secureControl(gesture, ctx)
+		if !errors.Is(err, errDesktopRestored) || captureDesktopAccess() != nil {
+			if errors.Is(err, errSecureUnavailable) {
+				return errSecureDesktop
+			}
+			return err
+		}
+		ctx, err = displayGeometry(ctx.displayID)
+		if err != nil {
+			return err
+		}
+	}
 	if ctx.displayID != "" {
 		fresh, err := displayGeometry(ctx.displayID)
 		if err != nil || fresh.monitor != ctx.monitor {
@@ -886,40 +963,18 @@ func (d *winDesktop) control(gesture map[string]json.RawMessage, ctx screenConte
 				return errors.New("无效输入。")
 			}
 			if name == "manualKey" {
-				if p.Value == "inputSource" {
-					return send([]inputRecord{keyRecord(91, false, false), keyRecord(32, false, false), keyRecord(32, false, true), keyRecord(91, false, true)})
-				}
-				parts := strings.Split(p.Value, "|")
-				code := map[string]uint16{"a": 65, "b": 66, "c": 67, "d": 68, "e": 69, "f": 70, "g": 71, "h": 72, "i": 73, "j": 74, "k": 75, "l": 76, "m": 77, "n": 78, "o": 79, "p": 80, "q": 81, "r": 82, "s": 83, "t": 84, "u": 85, "v": 86, "w": 87, "x": 88, "y": 89, "z": 90, "1": 49, "2": 50, "3": 51, "4": 52, "5": 53, "6": 54, "7": 55, "8": 56, "9": 57, "0": 48, "-": 189, "=": 187, "[": 219, "]": 221, "\\": 220, ";": 186, "'": 222, ",": 188, ".": 190, "/": 191, "`": 192, "F1": 112, "F2": 113, "F3": 114, "F4": 115, "F5": 116, "F6": 117, "F7": 118, "F8": 119, "F9": 120, "F10": 121, "F11": 122, "F12": 123, "←": 37, "→": 39, "↑": 38, "↓": 40, "⌫": 8, "↩": 13, "Home": 36, "End": 35, "Del": 46, "Esc": 27, "Tab": 9, "space": 32}[parts[len(parts)-1]]
-				if code == 0 {
-					return errors.New("无效按键。")
-				}
-				var mods []uint16
-				var records []inputRecord
-				for _, part := range parts[:len(parts)-1] {
-					v := map[string]uint16{"Win": 91, "⌘": 17, "⌃": 17, "⌥": 18, "⇧": 16}[part]
-					if v == 0 {
-						return errors.New("无效按键。")
-					}
-					mods = append(mods, v)
-					records = append(records, keyRecord(v, false, false))
-				}
-				records = append(records, keyRecord(code, false, false), keyRecord(code, false, true))
-				for i := len(mods) - 1; i >= 0; i-- {
-					records = append(records, keyRecord(mods[i], false, true))
+				records, err := manualKeyRecords(p.Value)
+				if err != nil {
+					return err
 				}
 				return send(records)
 			}
-			var records []inputRecord
 			for _, c := range p.Value {
 				if unicode.IsControl(c) {
 					return errors.New("无效输入。")
 				}
 			}
-			for _, u := range utf16.Encode([]rune(p.Value)) {
-				records = append(records, keyRecord(u, true, false), keyRecord(u, true, true))
-			}
-			return send(records)
+			return send(unicodeInputRecords(p.Value, false))
 		case "type", "autoType":
 			var p struct {
 				Text  string `json:"_0"`
@@ -957,14 +1012,7 @@ func (d *winDesktop) control(gesture map[string]json.RawMessage, ctx screenConte
 				}
 				d.field, d.title = field, ctx.title
 			}
-			units := utf16.Encode([]rune(p.Text))
-			records := make([]inputRecord, 0, len(units)*2+2)
-			for _, u := range units {
-				records = append(records, keyRecord(u, true, false), keyRecord(u, true, true))
-			}
-			if p.Enter {
-				records = append(records, keyRecord(13, false, false), keyRecord(13, false, true))
-			}
+			records := unicodeInputRecords(p.Text, p.Enter)
 			if ctx.pinned != "" && (d.field == 0 || focusedChild(ctx.window) != d.field || windowID(ctx.window) != ctx.pinned || titleOf(ctx.window) != d.title || d.title != ctx.title) {
 				return errors.New("窗口内容或输入焦点已变化，请从手机重新点选输入框。")
 			}

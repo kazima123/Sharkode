@@ -72,7 +72,9 @@
 4. **Android 自建包名、版本与 Windows 原生构建**
    - `Android/AndroidManifest.xml`：包名改为 `win.soudong.sharkode`（自动门控关闭官方支付与官方自更新）、应用名 `Sharkode`、版本号与多端 Release 对齐（`versionName="1.0.9"`、`versionCode="138"`）。
    - `Android/build-windows.ps1`：Windows 原生 PowerShell 7 直编脚本（1:1 复刻 `Android/build-preview.sh` 流程，`aapt2` + `gomobile` + `javac -encoding UTF-8` + `d8` + `zipalign` + `apksigner`，通过环境变量传递签名口令并脱敏日志）。
-5. **敏感文件保护**
+5. **Windows 锁屏与安全桌面系统服务支持（纯 Go）**
+   - `Windows/secure_*.go`、`Windows/video_windows.go`、`Windows/monitor_windows.go`、`Windows/desktop_windows.go`、`Windows/host.go`、`Windows/main.go`、`Windows/panel.html`、`Windows/panel.js`、`Windows/language.go`：提供可一键 UAC 安装的 `SharkodeSecureDesktop` `LocalSystem` 服务与活跃会话提权 Helper，使整屏视图在锁屏（`Winlogon`）与普通桌面（`Default`）之间同连接无缝热切并支持手机端输入密码/PIN 解锁（普通未提权客户端仅在 `WTSSessionInfoEx` 实时确认会话锁定时授权，防止解锁态 UAC 旁路）。
+6. **敏感文件保护**
    - `.gitignore`：已忽略本地密码文件（`*密码*.txt`、`自建账号信息.txt`、`*.secret`）、大安装包（`*.xip`、`*.dmg`、`*.ipa`、`*.exe`）及 `build/` 目录。
 
 ---

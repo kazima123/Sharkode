@@ -40,7 +40,56 @@ func videoHelper() string            { return localEncoder.ready(time.Now(), ver
 func (*winDesktop) videoReady() bool { return videoHelper() != "" }
 func (d *winDesktop) runVideo(parent context.Context, target string, emit func(screenContext, []byte, [][]byte) error) error {
 	wakeDisplayForView()
-	return d.captureVideo(parent, target, emit, false, parent.Value(relayCaptureKey{}) == true)
+	relay := parent.Value(relayCaptureKey{}) == true
+	normal := func() error { return d.captureVideo(parent, target, emit, false, relay) }
+	if !isDisplay(target) {
+		return normal()
+	}
+	quality, _ := parent.Value(qualityKey{}).(string)
+	return runDisplayVideoLoop(parent, captureDesktopAccess, secureDesktopAvailable, normal, func() error {
+		return secureStreamVideo(parent, target, quality, parent.Value(pacedVideoKey{}) == true, relay, quality == "direct-fast", emit)
+	})
+}
+
+func runDisplayVideoLoop(ctx context.Context, desktopAccess func() error, secureAvailable func() bool, normal, secure func() error) error {
+	for ctx.Err() == nil {
+		if desktopAccess() == nil {
+			err := normal()
+			if err == nil || ctx.Err() != nil || desktopAccess() == nil {
+				return err
+			}
+			// Wait briefly for Windows to finish updating WTS session lock state
+			// alongside the Winlogon desktop switch before probing the service.
+			timer := time.NewTimer(150 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+			if desktopAccess() == nil {
+				continue
+			}
+			if !secureAvailable() {
+				return errSecureDesktop
+			}
+			continue
+		}
+		err := secure()
+		if !errors.Is(err, errDesktopRestored) {
+			if err != nil && ctx.Err() == nil {
+				return fmt.Errorf("%s %w", errSecureDesktop, err)
+			}
+			return err
+		}
+		timer := time.NewTimer(150 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+	return ctx.Err()
 }
 
 func (d *winDesktop) captureVideo(parent context.Context, target string, emit func(screenContext, []byte, [][]byte) error, compat, dedup bool) error {
@@ -140,7 +189,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 		return e
 	}
 	if e = cmd.Start(); e != nil {
-		if parent.Err() == nil {
+		if parent.Err() == nil && captureDesktopAccess() == nil {
 			localEncoder.failed(time.Now())
 		}
 		return e

@@ -19,7 +19,9 @@ async function syncPanel() {
       privacy.dataset.active !== String(state.privacy.Active) ||
       document.querySelector('button[value="privacy"]').getAttribute("aria-checked") !== String(state.privacy.Allowed)
     );
-    if (privacyChanged || Number(panel.dataset.revision) !== state.revision) {
+    const secureService = document.querySelector("#secure-service");
+    const secureServiceChanged = secureService && secureService.dataset.state !== state.secureService;
+    if (privacyChanged || secureServiceChanged || Number(panel.dataset.revision) !== state.revision) {
       if (state.bound && panel.dataset.bound === "no") location.replace(location.pathname);
       else location.reload();
       return;

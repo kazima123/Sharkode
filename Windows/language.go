@@ -48,6 +48,19 @@ func panelText(language, key string, args ...string) string {
 	return value
 }
 
+func secureServiceLabel(state string) string {
+	switch secureServiceState(state) {
+	case running:
+		return "运行中"
+	case stopped:
+		return "已停止"
+	case outdated:
+		return "需要更新"
+	default:
+		return "未安装"
+	}
+}
+
 func supportsLanguage(code string) bool {
 	for _, item := range panelLanguages {
 		if item.Code == code {

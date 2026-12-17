@@ -12,6 +12,7 @@ import (
 
 type object = map[string]any
 type screenContext struct {
+	secure        bool
 	displayID     string
 	monitor       monitor
 	width, height int

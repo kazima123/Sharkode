@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"syscall"
 	"time"
 	"unsafe"
@@ -43,6 +44,15 @@ func displayGeometry(id string) (screenContext, error) {
 }
 
 func captureDisplay(id string) ([]byte, screenContext, string, error) {
+	if captureDesktopAccess() != nil {
+		jpg, ctx, title, err := secureCaptureDisplay(id)
+		if err == nil {
+			return jpg, ctx, title, nil
+		}
+		if !errors.Is(err, errDesktopRestored) {
+			return nil, screenContext{}, "", errSecureDesktop
+		}
+	}
 	ctx, err := displayGeometry(id)
 	if err != nil {
 		return nil, ctx, "", err

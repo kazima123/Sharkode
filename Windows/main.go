@@ -59,6 +59,7 @@ func localPanel(cloud *profile, h *host) (string, error) {
 	var workers sync.WaitGroup
 	var invitation *url.URL
 	var problem string
+	var secureServiceProblem string
 	revision := 0
 	var links [2]atomic.Int32
 	presence := func() (string, string) {
@@ -187,7 +188,7 @@ func localPanel(cloud *profile, h *host) (string, error) {
 			}
 		}()
 	}
-	tmpl, err := template.New("panel").Funcs(template.FuncMap{"tr": panelText}).Parse(page)
+	tmpl, err := template.New("panel").Funcs(template.FuncMap{"tr": panelText, "secureServiceLabel": secureServiceLabel}).Parse(page)
 	if err != nil {
 		return "", err
 	}
@@ -293,7 +294,7 @@ func localPanel(cloud *profile, h *host) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		label, tone := presence()
-		json.NewEncoder(w).Encode(map[string]any{"revision": revision, "status": panelText(language, label), "tone": tone, "bound": cloud != nil, "privacy": h.privacySettings()})
+		json.NewEncoder(w).Encode(map[string]any{"revision": revision, "status": panelText(language, label), "tone": tone, "bound": cloud != nil, "privacy": h.privacySettings(), "secureService": serviceStatus()})
 	})
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -392,6 +393,21 @@ func localPanel(cloud *profile, h *host) (string, error) {
 				}
 				revision++
 				http.Redirect(w, r, path+"?page=settings", http.StatusSeeOther)
+				return
+			case "secure-service":
+				op := r.PostFormValue("op")
+				if op != "install" && op != "start" && op != "uninstall" {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				mu.Unlock()
+				err := launchElevatedServiceAction(op + "-service")
+				mu.Lock()
+				secureServiceProblem = ""
+				if err != nil {
+					secureServiceProblem = err.Error()
+				}
+				http.Redirect(w, r, path+"?page=settings#general", http.StatusSeeOther)
 				return
 			case "animation":
 				next := !animation
@@ -577,6 +593,10 @@ func localPanel(cloud *profile, h *host) (string, error) {
 		if cloud == nil && view != "code" && view != "settings" {
 			view = "unbound"
 		}
+		secureService := ""
+		if view == "settings" {
+			secureService = string(serviceStatus())
+		}
 		label, tone := presence()
 		var out bytes.Buffer
 		err := tmpl.Execute(&out, struct {
@@ -591,8 +611,9 @@ func localPanel(cloud *profile, h *host) (string, error) {
 			ExitKeys                                                           []string
 			TemporaryMapping, Allowed, Animation, KeepRunning, AutoStart       bool
 			Version                                                            string
+			SecureService, SecureServiceProblem                                string
 		}{
-			panelText(language, label), tone, language, panelLanguages, view, selected, base64.StdEncoding.EncodeToString(brandMark), base64.StdEncoding.EncodeToString(wordmark), user, path + "/ocean", path + "/watch.js", problem, h.name, codeID, wakeMode, revision, h.privacySettings(), privacyExitKeys, temporaryMapping, allowed, animation, keepRunning, view == "settings" && autoStartEnabled(), localReleaseLabel(),
+			panelText(language, label), tone, language, panelLanguages, view, selected, base64.StdEncoding.EncodeToString(brandMark), base64.StdEncoding.EncodeToString(wordmark), user, path + "/ocean", path + "/watch.js", problem, h.name, codeID, wakeMode, revision, h.privacySettings(), privacyExitKeys, temporaryMapping, allowed, animation, keepRunning, view == "settings" && autoStartEnabled(), localReleaseLabel(), secureService, secureServiceProblem,
 		})
 		if err != nil {
 			http.Error(w, "无法显示 Sharkode 界面，请关闭并重新打开应用。", 500)
@@ -609,6 +630,18 @@ func localPanel(cloud *profile, h *host) (string, error) {
 var updated bool
 
 func main() {
+	if handled, err := secureServiceCLI(os.Args[1:]); handled {
+		if err != nil {
+			switch os.Args[1] {
+			case "--install-service", "--uninstall-service", "--start-service":
+				showStartupError(err)
+			default:
+				log.Print(err)
+			}
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--apply-update" {
 		if err := applyStagedUpdate(); err != nil {
 			showStartupError(err)
